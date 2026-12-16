@@ -1,0 +1,101 @@
+openapi: 3.0.3
+info:
+  title: Schedule Conflict Resolver API
+  version: 0.1.0
+  description: Placeholder OpenAPI spec for the Schedule Conflict Resolver backend.
+servers:
+  - url: /api/v1
+    description: Development server
+paths:
+  /me:
+    get:
+      summary: Get current user
+      responses:
+        '200':
+          description: User object
+  /conflicts:
+    get:
+      summary: List conflicts
+      parameters:
+        - name: type
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: department
+          in: query
+          schema: { type: string }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Paginated conflict list
+  /conflicts/{id}:
+    get:
+      summary: Get conflict detail with candidates
+      parameters:
+        - name: id
+          in: path
+          required: true
+      responses:
+        '200':
+          description: Conflict with candidates
+  /timetable:
+    get:
+      summary: Get weekly timetable grid
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Timetable sections
+  /conflicts/{id}/candidates:
+    get:
+      summary: Get ranked candidates for a conflict
+      parameters:
+        - name: id
+          in: path
+          required: true
+      responses:
+        '200':
+          description: Ranked candidates
+  /candidates/{id}/blast-radius:
+    get:
+      summary: Get blast radius report for a candidate
+      parameters:
+        - name: id
+          in: path
+          required: true
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: offset
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Blast radius report with paginated students
+  /candidates/{id}/heatmap:
+    get:
+      summary: Get heatmap data for a candidate
+      parameters:
+        - name: id
+          in: path
+          required: true
+      responses:
+        '200':
+          description: Heatmap grid data
+  /config/scoring:
+    get:
+      summary: Get scoring configuration
+      responses:
+        '200':
+          description: Scoring config
+    put:
+      summary: Update scoring configuration (System Admin only)
+      responses:
+        '200':
+          description: Updated scoring config

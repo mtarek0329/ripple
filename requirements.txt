@@ -1,0 +1,40 @@
+# requirements.txt — Python backend dependencies (Schedule Conflict Resolver)
+#
+# This file lists dependencies for the FastAPI backend described in practices.md §3.
+# The backend is a placeholder (not yet implemented). Install these when ready
+# to build the backend:
+#
+#     pip install -r requirements.txt
+#
+# Frontend dependencies are in package.json — run `npm install` for those.
+
+# ── Core framework ──
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+pydantic==2.6.1
+pydantic-settings==2.2.1
+
+# ── Database ──
+sqlalchemy[asyncio]==2.0.29
+alembic==1.13.1
+asyncpg==0.29.0
+psycopg2-binary==2.9.9
+
+# ── Cache / queue ──
+redis==5.0.1
+celery==5.3.4
+
+# ── Testing ──
+pytest
+pytest-asyncio==0.23.4
+pytest-cov==4.1.0
+hypothesis==6.93.0
+
+# ── Linting / typing ──
+ruff==0.2.0
+mypy==1.8.0
+
+# ── Misc ──
+python-dotenv==1.0.0
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4

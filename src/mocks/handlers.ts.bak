@@ -1,0 +1,558 @@
+// src/mocks/handlers.ts — MSW handlers for /api/v1/* endpoints
+// Simulated latency 200–600ms, occasional error injection.
+// All mock data is deterministic and consistent across pages.
+// Scenario: Dr. Hassan double-booked Mon 10:00–11:30 (CS201-L1 vs MATH210-L2).
+// Candidate: move CS201-L1 (120 students) to Tue 14:00–15:30, Room B12.
+// Result: 22 affected (18 depth-0, 4 depth-1), 7 stranded, 15 remediable,
+// total severity 214.5 (HIGH).
+
+import { http, HttpResponse } from 'msw';
+import type { ConflictType, ConflictStatus, SeverityBand, Role } from '../api/types';
+
+const DELAY_MIN = 200;
+const DELAY_MAX = 600;
+const ERROR_RATE = 0.08;
+
+const delay = () =>
+  new Promise((resolve) => setTimeout(resolve, DELAY_MIN + Math.random() * (DELAY_MAX - DELAY_MIN)));
+
+const maybeError = () => {
+  if (Math.random() < ERROR_RATE) {
+    return HttpResponse.json(
+      { error: { code: 'SERVER_ERROR', message: 'Internal server error', details: {} } },
+      { status: 500 },
+    );
+  }
+  return null;
+}
+
+// ── Shared mock data ──
+const DEPARTMENTS = [
+  { id: 'dep-cs', name: 'Computer Science', code: 'CS' },
+  { id: 'dep-math', name: 'Mathematics', code: 'MATH' },
+  { id: 'dep-phys', name: 'Physics', code: 'PHYS' },
+  { id: 'dep-eng', name: 'Engineering', code: 'ENG' },
+  { id: 'dep-bio', name: 'Biology', code: 'BIOL' },
+];
+
+const INSTRUCTORS = [
+  { id: 'inst-hassan', name: 'Dr. Hassan', email: 'hassan@university.edu', departmentId: 'dep-cs' },
+  { id: 'inst-chen', name: 'Prof. Chen', email: 'chen@university.edu', departmentId: 'dep-math' },
+  { id: 'inst-rodriguez', name: 'Dr. Rodriguez', email: 'rodriguez@university.edu', departmentId: 'dep-phys' },
+  { id: 'inst-okonkwo', name: 'Prof. Okonkwo', email: 'okonkwo@university.edu', departmentId: 'dep-eng' },
+  { id: 'inst-muller', name: 'Dr. Müller', email: 'muller@university.edu', departmentId: 'dep-bio' },
+];
+
+const ROOMS = [
+  { id: 'room-101', name: 'Lecture Hall 101', code: 'LH-101', capacity: 150, type: 'LECTURE_HALL', departmentId: 'dep-cs' },
+  { id: 'room-202', name: 'Lecture Hall 202', code: 'LH-202', capacity: 120, type: 'LECTURE_HALL', departmentId: 'dep-math' },
+  { id: 'room-b12', name: 'Lab B12', code: 'B12', capacity: 30, type: 'LAB', departmentId: 'dep-cs' },
+  { id: 'room-c305', name: 'Seminar C305', code: 'C305', capacity: 40, type: 'TUTORIAL_ROOM', departmentId: 'dep-phys' },
+  { id: 'room-d200', name: 'Lab D200', code: 'D200', capacity: 25, type: 'LAB', departmentId: 'dep-eng' },
+];
+
+const COURSES = [
+  { id: 'c-cs201', code: 'CS201', name: 'Data Structures & Algorithms', credits: 3, departmentId: 'dep-cs', requiredForProgram: true },
+  { id: 'c-math210', code: 'MATH210', name: 'Linear Algebra', credits: 3, departmentId: 'dep-math', requiredForProgram: true },
+  { id: 'c-cs202', code: 'CS202', name: 'Database Systems', credits: 3, departmentId: 'dep-cs', requiredForProgram: true },
+  { id: 'c-phys101', code: 'PHYS101', name: 'Introduction to Physics', credits: 4, departmentId: 'dep-phys', requiredForProgram: false },
+  { id: 'c-eng101', code: 'ENG101', name: 'Engineering Fundamentals', credits: 3, departmentId: 'dep-eng', requiredForProgram: true },
+  { id: 'c-biol201', code: 'BIOL201', name: 'Cell Biology', credits: 4, departmentId: 'dep-bio', requiredForProgram: true },
+  { id: 'c-cs301', code: 'CS301', name: 'Operating Systems', credits: 3, departmentId: 'dep-cs', requiredForProgram: false },
+  { id: 'c-math301', code: 'MATH301', name: 'Advanced Calculus', credits: 4, departmentId: 'dep-math', requiredForProgram: false },
+];
+
+const SECTIONS = [
+  { id: 's-cs201-l1', courseId: 'c-cs201', courseCode: 'CS201', courseName: 'Data Structures & Algorithms', componentType: 'LECTURE', sectionCode: 'L1', capacity: 120, enrolledCount: 120, instructorId: 'inst-hassan', instructorName: 'Dr. Hassan', roomId: 'room-101', roomName: 'Lecture Hall 101', departmentId: 'dep-cs', departmentName: 'Computer Science' },
+  { id: 's-cs201-l2', courseId: 'c-cs201', courseCode: 'CS201', courseName: 'Data Structures & Algorithms', componentType: 'LECTURE', sectionCode: 'L2', capacity: 120, enrolledCount: 95, instructorId: 'inst-hassan', instructorName: 'Dr. Hassan', roomId: 'room-101', roomName: 'Lecture Hall 101', departmentId: 'dep-cs', departmentName: 'Computer Science' },
+  { id: 's-math210-l2', courseId: 'c-math210', courseCode: 'MATH210', courseName: 'Linear Algebra', componentType: 'LECTURE', sectionCode: 'L2', capacity: 120, enrolledCount: 110, instructorId: 'inst-chen', instructorName: 'Prof. Chen', roomId: 'room-202', roomName: 'Lecture Hall 202', departmentId: 'dep-math', departmentName: 'Mathematics' },
+  { id: 's-cs202-l1', courseId: 'c-cs202', courseCode: 'CS202', courseName: 'Database Systems', componentType: 'LECTURE', sectionCode: 'L1', capacity: 100, enrolledCount: 88, instructorId: 'inst-rodriguez', instructorName: 'Dr. Rodriguez', roomId: 'room-202', roomName: 'Lecture Hall 202', departmentId: 'dep-cs', departmentName: 'Computer Science' },
+  { id: 's-phys101-l1', courseId: 'c-phys101', courseCode: 'PHYS101', courseName: 'Introduction to Physics', componentType: 'LECTURE', sectionCode: 'L1', capacity: 80, enrolledCount: 72, instructorId: 'inst-rodriguez', instructorName: 'Dr. Rodriguez', roomId: 'room-c305', roomName: 'Seminar C305', departmentId: 'dep-phys', departmentName: 'Physics' },
+  { id: 's-eng101-l1', courseId: 'c-eng101', courseCode: 'ENG101', courseName: 'Engineering Fundamentals', componentType: 'LECTURE', sectionCode: 'L1', capacity: 90, enrolledCount: 85, instructorId: 'inst-okonkwo', instructorName: 'Prof. Okonkwo', roomId: 'room-101', roomName: 'Lecture Hall 101', departmentId: 'dep-eng', departmentName: 'Engineering' },
+  { id: 's-biol201-l1', courseId: 'c-biol201', courseCode: 'BIOL201', courseName: 'Cell Biology', componentType: 'LECTURE', sectionCode: 'L1', capacity: 70, enrolledCount: 65, instructorId: 'inst-muller', instructorName: 'Dr. Müller', roomId: 'room-d200', roomName: 'Lab D200', departmentId: 'dep-bio', departmentName: 'Biology' },
+  { id: 's-cs301-l1', courseId: 'c-cs301', courseCode: 'CS301', courseName: 'Operating Systems', componentType: 'LECTURE', sectionCode: 'L1', capacity: 60, enrolledCount: 45, instructorId: 'inst-hassan', instructorName: 'Dr. Hassan', roomId: 'room-b12', roomName: 'Lab B12', departmentId: 'dep-cs', departmentName: 'Computer Science' },
+];
+
+const MEETINGS = [
+  { id: 'm-cs201-l1-mon', sectionId: 's-cs201-l1', dayOfWeek: 1, startTime: '10:00', endTime: '11:30', roomId: 'room-101', instructorId: 'inst-hassan' },
+  { id: 'm-cs201-l1-tue', sectionId: 's-cs201-l1', dayOfWeek: 2, startTime: '14:00', endTime: '15:30', roomId: 'room-b12', instructorId: 'inst-hassan' },
+  { id: 'm-cs201-l2-wed', sectionId: 's-cs201-l2', dayOfWeek: 3, startTime: '09:00', endTime: '10:30', roomId: 'room-101', instructorId: 'inst-hassan' },
+  { id: 'm-math210-l2-mon', sectionId: 's-math210-l2', dayOfWeek: 1, startTime: '10:00', endTime: '11:30', roomId: 'room-202', instructorId: 'inst-chen' },
+  { id: 'm-cs202-l1-mon', sectionId: 's-cs202-l1', dayOfWeek: 1, startTime: '11:00', endTime: '12:30', roomId: 'room-202', instructorId: 'inst-rodriguez' },
+  { id: 'm-phys101-l1-tue', sectionId: 's-phys101-l1', dayOfWeek: 2, startTime: '10:00', endTime: '11:30', roomId: 'room-c305', instructorId: 'inst-rodriguez' },
+  { id: 'm-eng101-l1-wed', sectionId: 's-eng101-l1', dayOfWeek: 3, startTime: '14:00', endTime: '15:30', roomId: 'room-101', instructorId: 'inst-okonkwo' },
+  { id: 'm-biol201-l1-thu', sectionId: 's-biol201-l1', dayOfWeek: 4, startTime: '10:00', endTime: '11:30', roomId: 'room-d200', instructorId: 'inst-muller' },
+  { id: 'm-cs301-l1-fri', sectionId: 's-cs301-l1', dayOfWeek: 5, startTime: '10:00', endTime: '11:30', roomId: 'room-b12', instructorId: 'inst-hassan' },
+];
+
+const CONFLICTS: Record<string, any> = {
+  'conf-hassan-double': {
+    id: 'conf-hassan-double',
+    type: 'INSTRUCTOR_DOUBLE_BOOKING',
+    status: 'PROPOSALS_READY',
+    departmentId: 'dep-cs',
+    departmentName: 'Computer Science',
+    timetableVersion: 3,
+    detectedAt: '2026-11-15T08:30:00Z',
+    description: 'Dr. Hassan is double-booked on Monday 10:00–11:30 between CS201-L1 and MATH210-L2',
+    involvedSections: ['s-cs201-l1', 's-math210-l2'],
+    involvedInstructors: ['inst-hassan'],
+    involvedRooms: ['room-101', 'room-202'],
+    severityClass: 'HIGH',
+    candidateCount: 3,
+    bestCandidateSeverity: 'HIGH',
+  },
+  'conf-room101-overlap': {
+    id: 'conf-room101-overlap',
+    type: 'ROOM_DOUBLE_BOOKING',
+    status: 'DETECTED',
+    departmentId: 'dep-cs',
+    departmentName: 'Computer Science',
+    timetableVersion: 3,
+    detectedAt: '2026-11-14T14:15:00Z',
+    description: 'Room LH-101 double-booked: ENG101-L1 and CS201-L1 overlap Wednesday 14:00–15:30',
+    involvedSections: ['s-eng101-l1', 's-cs201-l1'],
+    involvedInstructors: ['inst-okonkwo', 'inst-hassan'],
+    involvedRooms: ['room-101'],
+    severityClass: 'MEDIUM',
+    candidateCount: 2,
+    bestCandidateSeverity: 'MEDIUM',
+  },
+  'conf-phys-clash': {
+    id: 'conf-phys-clash',
+    type: 'STUDENT_TIMETABLE_CLASH',
+    status: 'PROPOSALS_READY',
+    departmentId: 'dep-phys',
+    departmentName: 'Physics',
+    timetableVersion: 3,
+    detectedAt: '2026-11-13T10:00:00Z',
+    description: '45 students enrolled in both PHYS101-L1 and MATH301-L1 have a timetable clash on Tuesday 10:00',
+    involvedSections: ['s-phys101-l1'],
+    involvedInstructors: ['inst-rodriguez'],
+    involvedRooms: ['room-c305'],
+    severityClass: 'MEDIUM',
+    candidateCount: 3,
+  'conf-capacity-cs201': {
+    id: 'conf-capacity-cs201',
+    type: 'ROOM_CAPACITY_VIOLATION',
+    status: 'DETECTED',
+    departmentId: 'dep-cs',
+    departmentName: 'Computer Science',
+    timetableVersion: 3,
+    detectedAt: '2026-11-12T16:45:00Z',
+    description: 'CS201-L1 has 120 enrolled students in a room with capacity concerns',
+    involvedSections: ['s-cs201-l1'],
+    involvedInstructors: ['inst-hassan'],
+    involvedRooms: ['room-101'],
+    severityClass: 'LOW',
+    candidateCount: 1,
+    bestCandidateSeverity: 'LOW',
+  },
+  'conf-cs301-room': {
+    id: 'conf-cs301-room',
+    type: 'ROOM_TYPE_MISMATCH',
+    status: 'ANALYSING',
+    departmentId: 'dep-cs',
+    departmentName: 'Computer Science',
+    timetableVersion: 3,
+    detectedAt: '2026-11-15T09:00:00Z',
+    description: 'CS301-L1 (lab component) scheduled in Lecture Hall 101 instead of a lab room',
+    involvedSections: ['s-cs301-l1'],
+    involvedInstructors: ['inst-hassan'],
+    involvedRooms: ['room-b12'],
+    severityClass: 'MEDIUM',
+    candidateCount: 2,
+    bestCandidateSeverity: 'MEDIUM',
+  },
+  'conf-math-clash': {
+    id: 'conf-math-clash',
+    type: 'STUDENT_TIMETABLE_CLASH',
+    status: 'DISMISSED',
+    departmentId: 'dep-math',
+    departmentName: 'Mathematics',
+    timetableVersion: 3,
+    detectedAt: '2026-11-11T11:20:00Z',
+    description: '12 students in MATH210-L2 and PHYS101-L1 clash on Monday 10:00–11:30',
+    involvedSections: ['s-math210-l2', 's-phys101-l1'],
+    involvedInstructors: ['inst-chen', 'inst-rodriguez'],
+    involvedRooms: ['room-202', 'room-c305'],
+    severityClass: 'LOW',
+    candidateCount: 2,
+    bestCandidateSeverity: 'LOW',
+  },
+};
+
+const CANDIDATES: Record<string, any[]> = {
+  'conf-hassan-double': [
+    {
+      id: 'cand-hassan-a',
+      conflictId: 'conf-hassan-double',
+      rank: 1,
+      status: 'VALID',
+      totalSeverity: 214.5,
+      severityBand: 'HIGH',
+      affectedCount: 22,
+      strandedCount: 7,
+      remediableCount: 15,
+      maxDepthReached: 1,
+      truncated: false,
+      description: 'Move CS201-L1 to Tuesday 14:00–15:30, Room B12',
+       changes: [
+        { id: 'ch-1', changeType: 'MOVE_MEETING', targetId: 'm-cs201-l1-mon', targetType: 'meeting', before: { dayOfWeek: 1, startTime: '10:00', endTime: '11:30', roomId: 'room-101' }, after: { dayOfWeek: 2, startTime: '14:00', endTime: '15:30', roomId: 'room-b12' } },\n      ],
+    },\n    {\n      id: 'cand-hassan-b',
+      rationale: 'Relocates the conflicting lecture to a free slot. 22 students affected (18 depth-0, 4 depth-1 cascade).',
+       changes: [
+        { id: 'ch-1', changeType: 'MOVE_MEETING', targetId: 'm-cs201-l1-mon', targetType: 'meeting', before: { dayOfWeek: 1, startTime: '10:00', endTime: '11:30', roomId: 'room-101' }, after: { dayOfWeek: 2, startTime: '14:00', endTime: '15:30', roomId: 'room-b12' } },\n      ],
+    },\n    {\n      id: 'cand-hassan-b',
+      changes: [
+const BLAST_RADIUS_REPORTS: Record<string, any> = {
+  'cand-hassan-a': {
+    candidateId: 'cand-hassan-a',
+    timetableVersion: 3,
+    totalSeverity: 214.5,
+    severityBand: 'HIGH',
+    affectedCount: 22,
+    strandedCount: 7,
+    remediableCount: 15,
+    maxDepthReached: 1,
+    truncated: false,
+    byDepth: [
+      { depth: 0, affectedCount: 18, severitySum: 156.0 },
+      { depth: 1, affectedCount: 4, severitySum: 58.5 },
+    ],
+    topAffectedCourses: [
+      { courseCode: 'CS201', courseName: 'Data Structures & Algorithms', affectedCount: 18, totalSeverity: 156.0 },
+      { courseCode: 'MATH210', courseName: 'Linear Algebra', affectedCount: 4, totalSeverity: 58.5 },
+    ],
+    severityFactorBreakdown: [
+      { factor: 'Status weight', weight: 1.0, contribution: 42.0 },
+      { factor: 'Stranded multiplier', weight: 3.0, contribution: 63.0 },
+      { factor: 'Required course', weight: 1.5, contribution: 72.0 },
+      { factor: 'Graduating student', weight: 2.0, contribution: 37.5 },
+      { factor: 'Depth penalty', weight: 1.25, contribution: 0 },
+    ],
+  },
+};
+
+const AFFECTED_STUDENTS = [
+  { studentId: 'st-001', name: 'Sarah Chen', program: 'Computer Science', year: 3, graduating: true, depth: 0, status: 'STRANDED', severity: 27.0, clashes: [{ meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['No alternative section for CS201', 'Graduating this term'] },
+  { studentId: 'st-002', name: 'Marcus Johnson', program: 'Computer Science', year: 3, graduating: false, depth: 0, status: 'REMEDIABLE', severity: 9.0, clashes: [{ meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['Alternative: CS201-L2 available'] },
+  { studentId: 'st-003', name: 'Emily Rodriguez', program: 'Computer Science', year: 2, graduating: false, depth: 0, status: 'REMEDIABLE', severity: 6.0, clashes: [{ meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['Alternative: CS201-L2 available'] },
+  { studentId: 'st-004', name: 'James Wilson', program: 'Mathematics', year: 3, graduating: true, depth: 1, status: 'STRANDED', severity: 15.0, clashes: [{ meetingA: { sectionCode: 'L2', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'LAB2', courseCode: 'CS201', day: 'Tuesday', time: '16:00–17:30' } }], reasons: ['No lab alternative available'] },
+  { studentId: 'st-005', name: 'Olivia Smith', program: 'Computer Science', year: 4, graduating: true, depth: 0, status: 'STRANDED', severity: 30.0, clashes: [{ meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['No alternative section', 'Required for graduation'] },
+  { studentId: 'st-006', name: 'David Kim', program: 'Computer Science', year: 2, graduating: false, depth: 0, status: 'REMEDIABLE', severity: 7.5, clashes: [{ meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['Alternative: CS201-L2 available'] },
+  { studentId: 'st-007', name: 'Jessica Taylor', program: 'Mathematics', year: 3, graduating: false, depth: 1, status: 'REMEDIABLE', severity: 12.0, clashes: [{ meetingA: { sectionCode: 'L2', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L1', courseCode: 'MATH301', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['Alternative lab section available'] },
+  { studentId: 'st-008', name: 'Ryan O\'Connor', program: 'Engineering', year: 2, graduating: false, depth: 0, status: 'REMEDIABLE', severity: 8.0, clashes: [{ meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['Alternative: CS201-L2 available'] },
+  { studentId: 'st-009', name: 'Amanda Foster', program: 'Computer Science', year: 3, graduating: false, depth: 0, status: 'REMEDIABLE', severity: 9.0, clashes: [{ meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['Alternative: CS201-L2 available'] },
+  { studentId: 'st-010', name: 'Daniel Evans', program: 'Mathematics', year: 4, graduating: true, depth: 1, status: 'STRANDED', severity: 24.0, clashes: [{ meetingA: { sectionCode: 'L2', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' }, meetingB: { sectionCode: 'L1', courseCode: 'PHYS101', day: 'Tuesday', time: '14:00–15:30' } }], reasons: ['Graduating student, no alternative'] },
+];
+        { id: 'ch-1', changeType: 'MOVE_MEETING', targetId: 'm-cs201-l1-mon', targetType: 'meeting', before: { dayOfWeek: 1, startTime: '10:00', endTime: '11:30', roomId: 'room-101' }, after: { dayOfWeek: 2, startTime: '14:00', endTime: '15:30', roomId: 'room-b12' } },
+      ],
+    },
+    {
+      id: 'cand-hassan-b',
+      conflictId: 'conf-hassan-double',
+function generateStudents(baseStudents: any[]): any[] {
+  const students = [...baseStudents];
+  let state = 42;
+  const next = () => {
+    state = (state * 1103515245 + 12345) & 0x7fffffff;
+    return state / 0x7fffffff;
+  };
+
+  const programs = ['Computer Science', 'Mathematics', 'Physics', 'Engineering', 'Biology'];
+  const firstNames = ['Alex', 'Jordan', 'Casey', 'Riley', 'Quinn', 'Blake', 'Drew', 'Jamie', 'Morgan', 'Parker'];
+  const lastNames = ['Smith', 'Johnson', 'Williams', 'Brown', 'Jones', 'Garcia', 'Miller', 'Davis', 'Rodriguez', 'Martinez'];
+
+  for (let i = 0; i < 35; i++) {
+    const progIdx = Math.floor(next() * programs.length);
+    const year = Math.floor(next() * 4) + 1;
+    const graduating = year === 4 && next() > 0.7;
+    const depth = Math.floor(next() * 3);
+    const status = next() > 0.3 ? 'REMEDIABLE' : 'STRANDED';
+    const severity = Math.round(next() * 50 * 10) / 10;
+    students.push({
+      studentId: `st-gen-${i + 1}`,
+      name: `${firstNames[Math.floor(next() * firstNames.length)]} ${lastNames[Math.floor(next() * lastNames.length)]}`,
+      program: programs[progIdx],
+      year,
+      graduating,
+      depth,
+      status,
+      severity,
+      clashes: [
+        {
+          meetingA: { sectionCode: 'L1', courseCode: 'CS201', day: 'Tuesday', time: '14:00–15:30' },
+          meetingB: { sectionCode: 'L2', courseCode: 'MATH210', day: 'Tuesday', time: '14:00–15:30' },
+        },
+      ],
+      reasons: [status === 'REMEDIABLE' ? 'Alternative section available' : 'No clash-free alternative'],
+    });
+  }
+
+  return students;
+}
+
+const ALL_STUDENTS = generateStudents(AFFECTED_STUDENTS);
+
+const HEATMAP_DAYS = [1, 2, 3, 4, 5];
+const HEATMAP_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+
+function generateHeatmap(candidateId: string) {
+  const cells: any[] = [];
+  let maxStudents = 0;
+  let maxSeverity = 0;
+
+  for (const day of HEATMAP_DAYS) {
+    for (const hour of HEATMAP_HOURS) {
+      const seed = day * 100 + hour;
+      let students = 0;
+      let severity = 0;
+      const coursePairs: any[] = [];
+
+      if (day === 1 && hour === 10) {
+        students = 120;
+        severity = 214.5;
+        coursePairs.push({ courseA: 'CS201', courseB: 'MATH210', count: 120 });
+      }
+      if (day === 2 && hour === 14) {
+export const handlers = [
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/me`, async () => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    return HttpResponse.json({
+      user: { id: 'user-1', name: 'Staff User', email: 'staff@university.edu', role: 'SYSTEM_ADMIN', department: 'dep-cs' },
+    });
+  }),
+
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/conflicts`, async ({ request }) => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    const url = new URL(request.url);
+    const type = url.searchParams.get('type');
+    const status = url.searchParams.get('status');
+    const dept = url.searchParams.get('department') || undefined;
+    const search = url.searchParams.get('search') || undefined;
+    const limit = parseInt(url.searchParams.get('limit') || '50');
+    const offset = parseInt(url.searchParams.get('offset') || '0');
+
+    let list = Object.values(CONFLICTS);
+    if (type) list = list.filter((c: any) => c.type === type);
+    if (status) list = list.filter((c: any) => c.status === status);
+    if (dept) list = list.filter((c: any) => c.departmentId === dept);
+    if (search) {
+      const s = search.toLowerCase();
+      list = list.filter((c: any) => c.description.toLowerCase().includes(s) || c.departmentName.toLowerCase().includes(s));
+    }
+
+    const total = list.length;
+    const page = list.slice(offset, offset + limit);
+
+    return HttpResponse.json({ data: page, total, limit, offset, hasMore: offset + limit < total });
+  }),
+
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/conflicts/:id`, async ({ params }) => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    const id = params.id as string;
+    const conflict = CONFLICTS[id];
+    if (!conflict) {
+      return HttpResponse.json({ error: { code: 'NOT_FOUND', message: 'Conflict not found', details: {} } }, { status: 404 });
+    }
+    const candidates = CANDIDATES[id] || [];
+    return HttpResponse.json({ conflict, candidates });
+  }),
+
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/timetable`, async ({ request }) => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    const url = new URL(request.url);
+    const version = parseInt(url.searchParams.get('version') || '3');
+
+    const sections = SECTIONS.map((s: any) => ({
+      ...s,
+      meetings: MEETINGS.filter((m: any) => m.sectionId === s.id),
+      conflictCount: s.id === 's-cs201-l1' ? 2 : s.id === 's-math210-l2' ? 1 : 0,
+    }));
+
+    return HttpResponse.json({ version, sections });
+  }),
+
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/conflicts/:id/candidates`, async ({ params }) => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    const id = params.id as string;
+    const candidates = CANDIDATES[id] || [];
+    return HttpResponse.json({ candidates });
+  }),
+
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/candidates/:id/blast-radius`, async ({ params, request }) => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    const id = params.id as string;
+    const report = BLAST_RADIUS_REPORTS[id];
+    if (!report) {
+      return HttpResponse.json({ error: { code: 'NOT_FOUND', message: 'Blast radius report not found', details: {} } }, { status: 404 });
+    }
+    const url = new URL(request.url);
+    const limit = parseInt(url.searchParams.get('limit') || '50');
+    const offset = parseInt(url.searchParams.get('offset') || '0');
+    const allStudents = report.affectedStudents || ALL_STUDENTS.slice(0, report.affectedCount);
+    const total = allStudents.length;
+    const page = allStudents.slice(offset, offset + limit);
+
+    return HttpResponse.json({
+      report,
+      students: { data: page, total, limit, offset, hasMore: offset + limit < total },
+    });
+  }),
+
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/candidates/:id/heatmap`, async ({ params }) => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    const id = params.id as string;
+    const heatmap = generateHeatmap(id);
+    return HttpResponse.json({ heatmap });
+  }),
+
+  http.get(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/config/scoring`, async () => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    return HttpResponse.json({ config: CONFIG_SCORING });
+  }),
+
+  http.put(`${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/config/scoring`, async ({ request }) => {
+    await delay();
+    const err = maybeError();
+    if (err) return err;
+    const body = await request.json() as any;
+    const updated = { ...CONFIG_SCORING, ...body.config };
+    return HttpResponse.json({ config: updated });
+  }),
+];
+        students = 22;
+        severity = 214.5;
+        coursePairs.push({ courseA: 'CS201', courseB: 'MATH210', count: 18 });
+        coursePairs.push({ courseA: 'CS201', courseB: 'PHYS101', count: 4 });
+      }
+      if (students === 0) {
+        const rand = (seed * 1103515245 + 12345) & 0x7fffffff;
+        students = Math.floor((rand / 0x7fffffff) * 15);
+        severity = Math.round(students * 3.5 * 10) / 10;
+        if (students > 5) {
+          coursePairs.push({ courseA: 'CS202', courseB: 'PHYS101', count: Math.floor(students / 2) });
+        }
+      }
+
+      maxStudents = Math.max(maxStudents, students);
+      maxSeverity = Math.max(maxSeverity, severity);
+
+      cells.push({ day, hour, studentsWithNewClashes: students, totalSeverity: severity, coursePairs });
+    }
+  }
+
+  return { cells, maxStudents, maxSeverity };
+}
+
+const CONFIG_SCORING = {
+  severityWeights: {
+    statusRemediable: 1.0,
+    statusStranded: 3.0,
+    requirementElective: 1.0,
+    requirementRequired: 1.5,
+    requirementCritical: 2.0,
+    graduationNormal: 1.0,
+    graduationNear: 2.0,
+    depthBase: 1.0,
+    depthIncrement: 0.25,
+  },
+  severityBands: { low: 25, medium: 99, high: 299, critical: 300 },
+  maxCascadeDepth: 5,
+  slotGranularityMinutes: 5,
+};
+      rank: 2,
+      status: 'VALID',
+      totalSeverity: 0,
+      severityBand: 'LOW',
+      affectedCount: 0,
+      strandedCount: 0,
+      remediableCount: 0,
+      maxDepthReached: 0,
+      truncated: false,
+      description: 'Move MATH210-L2 to Wednesday 09:00–10:30, Room C305',
+      rationale: 'No students affected. Moves the math lecture instead.',
+      changes: [
+        { id: 'ch-2', changeType: 'MOVE_MEETING', targetId: 'm-math210-l2-mon', targetType: 'meeting', before: { dayOfWeek: 1, startTime: '10:00', endTime: '11:30', roomId: 'room-202' }, after: { dayOfWeek: 3, startTime: '09:00', endTime: '10:30', roomId: 'room-c305' } },
+      ],
+    },
+    {
+      id: 'cand-hassan-c',
+      conflictId: 'conf-hassan-double',
+      rank: 3,
+      status: 'INVALID',
+      totalSeverity: 0,
+      severityBand: 'LOW',
+      affectedCount: 0,
+      strandedCount: 0,
+      remediableCount: 0,
+      maxDepthReached: 0,
+      truncated: false,
+      description: 'Change CS201-L1 instructor to Dr. Müller',
+      rationale: 'Invalid: Dr. Müller is already teaching BIOL201-L1 at the same time.',
+      changes: [
+        { id: 'ch-3', changeType: 'CHANGE_INSTRUCTOR', targetId: 'm-cs201-l1-mon', targetType: 'meeting', before: { instructorId: 'inst-hassan' }, after: { instructorId: 'inst-muller' } },
+      ],
+    },
+  ],
+  'conf-room101-overlap': [
+    {
+      id: 'cand-room-a',
+      conflictId: 'conf-room101-overlap',
+      rank: 1,
+      status: 'VALID',
+      totalSeverity: 45.2,
+      severityBand: 'MEDIUM',
+      affectedCount: 12,
+      strandedCount: 3,
+      remediableCount: 9,
+      maxDepthReached: 0,
+      truncated: false,
+      description: 'Move ENG101-L1 to Thursday 10:00–11:30, Room D200',
+      rationale: '12 students affected. Alternative room available.',
+      changes: [
+        { id: 'ch-4', changeType: 'MOVE_MEETING', targetId: 'm-eng101-l1-wed', targetType: 'meeting', before: { dayOfWeek: 3, startTime: '14:00', endTime: '15:30', roomId: 'room-101' }, after: { dayOfWeek: 4, startTime: '10:00', endTime: '11:30', roomId: 'room-d200' } },
+      ],
+    },
+  ],
+  'conf-phys-clash': [
+    {
+      id: 'cand-phys-a',
+      conflictId: 'conf-phys-clash',
+      rank: 1,
+      status: 'VALID',
+      totalSeverity: 89.7,
+      severityBand: 'MEDIUM',
+      affectedCount: 31,
+      strandedCount: 8,
+      remediableCount: 23,
+      maxDepthReached: 1,
+      truncated: false,
+      description: 'Move PHYS101-L1 to Friday 14:00–15:30',
+      rationale: '31 students affected across two depths.',
+      changes: [
+        { id: 'ch-5', changeType: 'MOVE_MEETING', targetId: 'm-phys101-l1-tue', targetType: 'meeting', before: { dayOfWeek: 2, startTime: '10:00', endTime: '11:30', roomId: 'room-c305' }, after: { dayOfWeek: 5, startTime: '14:00', endTime: '15:30', roomId: 'room-c305' } },
+      ],
+    },
+  ],
+};
+    bestCandidateSeverity: 'MEDIUM',
+  },
+};

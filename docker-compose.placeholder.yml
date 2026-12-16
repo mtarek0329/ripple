@@ -1,0 +1,48 @@
+# docker-compose.placeholder.yml — Development Services (Not Implemented)
+#
+# Placeholder for the Docker development environment described in practices.md §3.
+# Nothing here should run yet. Uncomment and configure when backend is ready.
+
+# services:
+#   postgres:
+#     image: postgres:16
+#     environment:
+#       POSTGRES_DB: schedule_conflict_resolver
+#       POSTGRES_USER: sc_user
+#       POSTGRES_PASSWORD: sc_password
+#     volumes:
+#       - postgres_data:/var/lib/postgresql/data
+#     ports:
+#       - "5432:5432"
+#
+#   redis:
+#     image: redis:7-alpine
+#     ports:
+#       - "6379:6379"
+#
+#   backend:
+#     build: ./backend
+#     environment:
+#       DATABASE_URL: postgresql+asyncpg://sc_user:sc_password@postgres:5432/schedule_conflict_resolver
+#       REDIS_URL: redis://redis:6379/0
+#       SECRET_KEY: change-me-in-production
+#     ports:
+#       - "8000:8000"
+#     depends_on:
+#       - postgres
+#       - redis
+#
+#   frontend:
+#     build: ./frontend
+#     environment:
+#       VITE_API_BASE_URL: http://localhost:8000/api/v1
+#       VITE_USE_MOCKS: "false"
+#     ports:
+#       - "5173:5173"
+#     depends_on:
+#       - backend
+#
+# volumes:
+#   postgres_data:
+
+echo "Placeholder — uncomment services when backend is ready"
